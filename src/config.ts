@@ -4,7 +4,7 @@
  */
 export const ALLOWED_STATIONS: ReadonlySet<string> = new Set([
   'KGQA', 'KGQC', 'TLPA', 'TLPB', 'PEUA', 'KGQE', 'QLDA', 'KOZA', 'KLZH', 'KLZA',
-  'KTUB', 'KTUR', 'XAPH', 'GNTF', 'GNTI', 'XAPL', 'GYMC',
+  'KTUB', 'KTUR', 'GNTF', 'GNTI', 'XAPL', 'GYMC',
   'XAPI', 'NLRF', 'TIRC', 'JDBD', 'JGBA', 'RPRN', 'JUGD', 'SPBE',
   'JUGF', 'KANA', 'KDJE', 'KDJG', 'KTUO', 'HBSC', 'KBWE',
 ]);

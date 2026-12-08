@@ -11,7 +11,7 @@ export const STATION_PORTAL_FALLBACK_ACCOUNTS: Readonly<Record<string, readonly 
   NLRF: ['fallback-NLRF-1', 'fallback-NLRF-2'],
   PEUA: ['fallback-PEUA-1'], QLDA: ['fallback-QLDA-1'], RPRN: ['fallback-RPRN-1'],
   SPBE: ['fallback-SPBE-1'], TIRC: ['fallback-TIRC-1'], TLPA: ['fallback-TLPA-1'],
-  TLPB: ['fallback-TLPB-1'], XAPH: ['fallback-XAPH-1'], XAPI: ['fallback-XAPI-1'],
+  TLPB: ['fallback-TLPB-1'], XAPI: ['fallback-XAPI-1'],
   XAPL: ['fallback-XAPL-1', 'fallback-XAPL-2'],
 };
 
