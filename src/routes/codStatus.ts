@@ -6,7 +6,9 @@ import { getBusinessDayRange, getPrepareDepositRange, getRemittancePortalFetchRa
 import { requireAmazonSessionOrThrow, respondCached } from './executiveAmazon';
 import { prepareDepositStatus, remittanceStatus } from '../services/codStatus';
 import { reconciliationWithSccCash } from '../services/codCashCoverage';
-import { createWorkforceAssociateStore } from '../store/factory';
+import { loadWorkforceRosterMap } from '../services/workforceRoster';
+import { normalizeTransporterId } from '../config';
+import { cleanDriverDisplayName } from '../utils/expectedCash';
 
 /** Admin-only bridge. OpsPulse resolves the station from its authorized location/master;
  * unlike the legacy cron roster, the interactive view must allow master-added AMXL stations. */
@@ -29,17 +31,30 @@ export async function codStatusHandler(c: Context<{ Bindings: Env }>) {
     }
     const [reconciliation, prepareDeposit, remittances] = await Promise.all([
       component('reconciliation', async () => {
-        const [drivers, cash] = await Promise.all([
+        const [drivers, cash, roster] = await Promise.all([
           provider.getActiveDrivers(stationCode, session.auth),
           provider.getOutstandingAssociateCash(stationCode, session.auth),
+          loadWorkforceRosterMap(c.env).catch(() => ({ byTransporterId: new Map(), source: 'none' as const, syncedAt: null, count: 0 })),
         ]);
-        const entries = await provider.getDriverReconciliation(stationCode, range, drivers, session.auth);
-        const known = new Set(entries.map(d => d.driverInfo.id));
-        const missingIds = [...new Set(cash.map(p => p.driverId).filter((id): id is string => !!id && !known.has(id)))];
-        // Name lookup is optional; cash remains visible by Driver ID if unavailable.
-        const roster = missingIds.length ? await createWorkforceAssociateStore(c.env).getByTransporterIds(missingIds).catch(() => new Map()) : new Map();
+        const rawEntries = await provider.getDriverReconciliation(stationCode, range, drivers, session.auth);
         const names = new Map<string, string>();
-        for (const [id, person] of roster) if (person.fullName) names.set(id, person.fullName);
+        for (const driver of drivers) {
+          const key = normalizeTransporterId(driver.tasId);
+          const clean = driver.store ? String(driver.driverName ?? '').trim() : cleanDriverDisplayName(driver.driverName);
+          if (key && clean) names.set(key, clean);
+        }
+        for (const [id, person] of roster.byTransporterId) {
+          const clean = String(person.fullName ?? '').trim();
+          if (id && clean) names.set(normalizeTransporterId(id), clean);
+        }
+        const entries = rawEntries.map((entry) => {
+          if (entry.store) return entry;
+          const id = normalizeTransporterId(entry.driverInfo?.id);
+          const preferred = (id ? names.get(id) : null) || cleanDriverDisplayName(entry.driverInfo?.name);
+          return preferred
+            ? { ...entry, driverInfo: { ...entry.driverInfo, name: preferred } }
+            : entry;
+        });
         return reconciliationWithSccCash(entries, cash, names);
       }),
       component('prepareDeposit', async () => ({...prepareDepositStatus(await provider.getStationLiabilitySummary(stationCode, getPrepareDepositRange(date), session.auth)), sourceScope: 'outstanding_history', sourceWindow: getPrepareDepositRange(date)})),

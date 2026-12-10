@@ -41,7 +41,9 @@ export function reconciliationWithSccCash(entries: DriverReconciliationEntry[], 
     if (rosterIds.has(id)) { conflicts.push(p.trackingId); continue; }
     let driver = added.get(id);
     if (!driver) {
-      driver = { id, name: names.get(id) || (p.driverId ? `Driver ${id}` : 'Unassigned cash holder'), pendingAmount: 0, packages: [], source: 'scc_cash_with_associate' };
+      const normalizedId = id.trim().toUpperCase();
+      const resolvedName = names.get(normalizedId) || names.get(id);
+      driver = { id, name: resolvedName || (p.driverId ? `Driver ${id}` : 'Unassigned cash holder'), pendingAmount: 0, packages: [], source: 'scc_cash_with_associate' };
       added.set(id, driver);
     }
     driver.pendingAmount = round2(driver.pendingAmount + amount);

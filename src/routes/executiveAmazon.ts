@@ -1,12 +1,15 @@
 import type { Context } from 'hono';
 import type { Env, AmazonAuthContext } from '../types';
 import { ProviderError, ValidationInputError } from '../errors';
-import { ALLOWED_STATIONS, API_CACHE_TTL_MS } from '../config';
+import { ALLOWED_STATIONS, API_CACHE_TTL_MS, normalizeTransporterId } from '../config';
 import { getBusinessDayRange, todayIstYmd } from '../utils/dateRange';
 import { createStationDataProvider } from '../providers/factory';
 import { ensureValidAmazonSession } from '../session/ensureSession';
 import { checkLiability } from '../validators/liability';
-import { buildExpectedCashFromAgeing } from '../utils/expectedCash';
+import {
+  applyPreferredDriverNames,
+  buildExpectedCashFromAgeing,
+} from '../utils/expectedCash';
 import { enrichReconciliationWithAgeing } from '../utils/reconState';
 import { loadWorkforceRosterMap } from '../services/workforceRoster';
 import {
@@ -188,10 +191,24 @@ export async function driverReconciliationHandler(c: Context<{ Bindings: Env }>)
       waitUntil: (p) => c.executionCtx.waitUntil(p),
     });
 
-    const expectedCash = buildExpectedCashFromAgeing(
+    const reconNamesByTasId = new Map<string, string>();
+    for (const entry of rawReconciliation) {
+      const id = normalizeTransporterId(entry.driverInfo?.id);
+      const name = String(entry.driverInfo?.name ?? '').trim();
+      if (id && name && name.toUpperCase() !== 'UNKNOWN') reconNamesByTasId.set(id, name);
+    }
+
+    const displayDrivers = applyPreferredDriverNames(
       drivers,
+      roster.byTransporterId,
+      reconNamesByTasId,
+    );
+
+    const expectedCash = buildExpectedCashFromAgeing(
+      displayDrivers,
       ageingPackages,
       roster.byTransporterId,
+      reconNamesByTasId,
     );
     // Ageing state is date-scoped; Amazon overallPendingRecon is cumulative.
     const {
@@ -208,8 +225,8 @@ export async function driverReconciliationHandler(c: Context<{ Bindings: Env }>)
       dateRange: range,
       sessionSource: session.sessionSource,
       accountKey: session.accountKey,
-      drivers,
-      driverCount: drivers.length,
+      drivers: displayDrivers,
+      driverCount: displayDrivers.length,
       reconciliation,
       reconciliationCount: reconciliation.length,
       pendingReconTotal,
@@ -217,7 +234,7 @@ export async function driverReconciliationHandler(c: Context<{ Bindings: Env }>)
       completedReconTotal,
       expectedCash,
       // Tech-issue associates' cash held out of this day (still with the associate).
-      heldCash: buildExpectedCashFromAgeing(drivers, heldPackages, roster.byTransporterId),
+      heldCash: buildExpectedCashFromAgeing(displayDrivers, heldPackages, roster.byTransporterId, reconNamesByTasId),
       workforceRoster: {
         source: roster.source,
         count: roster.count,
@@ -326,10 +343,22 @@ export async function remittanceHandler(c: Context<{ Bindings: Env }>) {
     const submittedTotal = round2(submitted.reduce((sum, r) => sum + (r.actualAmount?.value ?? 0), 0));
     const remittanceTotalCash = round2(createdTotal + submittedTotal);
 
-    const sameDayExpectedCash = buildExpectedCashFromAgeing(
+    const reconNamesByTasId = new Map<string, string>();
+    for (const entry of sameDayReconciliation) {
+      const id = normalizeTransporterId(entry.driverInfo?.id);
+      const name = String(entry.driverInfo?.name ?? '').trim();
+      if (id && name && name.toUpperCase() !== 'UNKNOWN') reconNamesByTasId.set(id, name);
+    }
+    const displayDrivers = applyPreferredDriverNames(
       drivers,
+      roster.byTransporterId,
+      reconNamesByTasId,
+    );
+    const sameDayExpectedCash = buildExpectedCashFromAgeing(
+      displayDrivers,
       sameDayPackages,
       roster.byTransporterId,
+      reconNamesByTasId,
     );
     const sameDayActive = dayRemittances.filter(
       (r) => r.status === 'CREATED' || r.status === 'SUBMITTED',
@@ -339,7 +368,7 @@ export async function remittanceHandler(c: Context<{ Bindings: Env }>) {
       stationCode,
       requestDate: date,
       startHourIst,
-      drivers,
+      drivers: displayDrivers,
       allRemittances: all,
       sameDayExpectedCash,
       sameDayRemittances: sameDayActive,

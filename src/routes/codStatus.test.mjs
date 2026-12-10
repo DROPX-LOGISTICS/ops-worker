@@ -21,9 +21,19 @@ function harness({failure,summary=cash(167245.32),fresh=false}={}) {
   async getStationLiabilitySummary(station,range){calls.push(['liability',station,range]);if(failure==='liability')throw Error('simulated source failure');return range.startTime===0?summary:cash(0);}
   async getRemittances(station,range,auth,options){calls.push(['remittanceSource',options.sources]);if(failure==='remittances')throw Error('simulated primary source failure');return [];}
  }
- const deps={'../errors':{ValidationInputError:Error},'../providers/AmazonLogisticsProvider':{AmazonLogisticsProvider:Provider},'../utils/dateRange':dates,'../services/codStatus':service,'../services/codCashCoverage':coverage,'../store/factory':{createWorkforceAssociateStore:()=>({getByTransporterIds:async()=>new Map()})},'./executiveAmazon':{
-  requireAmazonSessionOrThrow:async()=>({auth:{}}),respondCached:async(c,key,force,read)=>{calls.push(['cache',key,force]);return read();}
- }};
+ const deps={
+  '../errors':{ValidationInputError:Error},
+  '../providers/AmazonLogisticsProvider':{AmazonLogisticsProvider:Provider},
+  '../utils/dateRange':dates,
+  '../services/codStatus':service,
+  '../services/codCashCoverage':coverage,
+  '../services/workforceRoster':{loadWorkforceRosterMap:async()=>({byTransporterId:new Map(),source:'none',syncedAt:null,count:0})},
+  '../config':{normalizeTransporterId:id=>String(id??'').trim().toUpperCase()},
+  '../utils/expectedCash':{cleanDriverDisplayName:raw=>String(raw??'').split('/')[0].trim()},
+  './executiveAmazon':{
+   requireAmazonSessionOrThrow:async()=>({auth:{}}),respondCached:async(c,key,force,read)=>{calls.push(['cache',key,force]);return read();}
+  },
+ };
  const {codStatusHandler}=moduleAt('./codStatus.ts',deps);
  return {calls,run:()=>codStatusHandler({req:{json:async()=>({stationCode:'gdrd',fresh})},env:{}})};
 }

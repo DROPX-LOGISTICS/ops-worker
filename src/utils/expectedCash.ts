@@ -39,6 +39,55 @@ function parseAccessPointStoreName(accessPointId: string): string {
   return (withoutSuffix.trim() || withoutPrefix.trim() || trimmed).trim();
 }
 
+/** Strip trailing "/ DROP / 205406921" or "/SPVAN_DROP/..." suffixes from Amazon getDrivers names. */
+export function cleanDriverDisplayName(raw: string | null | undefined): string {
+  const text = String(raw ?? '').trim();
+  if (!text) return '';
+  if (/^store[\s/_-]/i.test(text)) return parseAccessPointStoreName(text);
+  return text.split('/')[0]?.trim() || text;
+}
+
+/**
+ * Prefer Cortex workforce fullName, then Amazon recon name, then cleaned getDrivers name.
+ * Stores/access points keep their store name untouched.
+ */
+export function resolvePreferredDriverName(params: {
+  tasId?: string | null;
+  driver?: Driver | null;
+  workforceByTransporterId?: Map<string, WorkforceAssociate>;
+  reconNamesByTasId?: Map<string, string>;
+}): string {
+  if (params.driver?.store) {
+    return String(params.driver.driverName ?? '').trim();
+  }
+  const tasKey = normalizeTransporterId(params.tasId ?? params.driver?.tasId);
+  if (tasKey) {
+    const wfName = params.workforceByTransporterId?.get(tasKey)?.fullName?.trim();
+    if (wfName) return wfName;
+    const reconName = params.reconNamesByTasId?.get(tasKey)?.trim();
+    if (reconName && reconName.toUpperCase() !== 'UNKNOWN') return cleanDriverDisplayName(reconName);
+  }
+  return cleanDriverDisplayName(params.driver?.driverName);
+}
+
+/** Apply Cortex workforce / clean display names to active drivers without changing employeeId or tasId. */
+export function applyPreferredDriverNames(
+  drivers: Driver[],
+  workforceByTransporterId?: Map<string, WorkforceAssociate>,
+  reconNamesByTasId?: Map<string, string>,
+): Driver[] {
+  return drivers.map((driver) => {
+    if (driver.store) return driver;
+    const preferred = resolvePreferredDriverName({
+      tasId: driver.tasId,
+      driver,
+      workforceByTransporterId,
+      reconNamesByTasId,
+    });
+    return preferred ? { ...driver, driverName: preferred } : driver;
+  });
+}
+
 function toShipment(pkg: AgeingPackageDetail, employeeId: number | null): ExpectedCashShipment {
   return {
     barcode: pkg.trackingId,
@@ -82,6 +131,7 @@ export function buildExpectedCashFromAgeing(
   drivers: Driver[],
   packages: AgeingPackageDetail[],
   workforceByTransporterId?: Map<string, WorkforceAssociate>,
+  reconNamesByTasId?: Map<string, string>,
 ): ExpectedCashSummary {
   const cashPackages = packages.filter((p) => isCashMethod(p.actualPaymentMethod));
   const byTasId = new Map<string, Driver>();
@@ -115,20 +165,30 @@ export function buildExpectedCashFromAgeing(
           shipments: [],
         };
       } else if (driver) {
+        const preferredName = resolvePreferredDriverName({
+          tasId: driver.tasId || driverId,
+          driver,
+          workforceByTransporterId,
+          reconNamesByTasId,
+        });
         bucket = {
           employeeId: driver.employeeId,
-          driverName: driver.driverName,
+          driverName: preferredName || driver.driverName,
           tasId: driver.tasId,
           mappedToActiveDriver: true,
-          mappedFromWorkforce: false,
+          mappedFromWorkforce: Boolean(lookupWorkforce(workforceByTransporterId, driver.tasId || driverId)),
           isAccessPoint: false,
           shipments: [],
         };
       } else if (driverId) {
         const wf = lookupWorkforce(workforceByTransporterId, driverId);
+        const reconName = reconNamesByTasId?.get(driverId)?.trim();
+        const fallbackName = wf?.fullName?.trim()
+          || (reconName && reconName.toUpperCase() !== 'UNKNOWN' ? cleanDriverDisplayName(reconName) : '')
+          || `Unmapped driver (${driverId})`;
         bucket = {
           employeeId: null,
-          driverName: wf?.fullName ?? `Unmapped driver (${driverId})`,
+          driverName: fallbackName,
           tasId: driverId,
           mappedToActiveDriver: false,
           mappedFromWorkforce: Boolean(wf),
